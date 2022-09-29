@@ -26,7 +26,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * A Interface to execute requests.
+ * An Interface to execute Camera2 capture requests.
  */
 @SuppressLint("UnknownNullness")
 public interface RequestProcessorImpl {
@@ -49,6 +49,7 @@ public interface RequestProcessorImpl {
      * Set repeating requests.
      */
     boolean setRepeating(Request request, Callback callback);
+
 
     /**
      * Abort captures.
