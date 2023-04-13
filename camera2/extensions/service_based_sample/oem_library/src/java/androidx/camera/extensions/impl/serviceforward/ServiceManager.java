@@ -50,38 +50,30 @@ public class ServiceManager {
     private static final Object mLock = new Object();
 
     public static void init(@Nullable Context context, @NonNull String version,
-            @Nullable InitializerImpl.OnExtensionsInitializedCallback callback,
-            @Nullable Executor executor) {
+            @NonNull InitializerImpl.OnExtensionsInitializedCallback callback,
+            @NonNull Executor executor) {
         synchronized (mLock) {
             if (sServiceManager == null) {
-                sServiceManager = new ServiceManager(context, version);
+                sServiceManager = new ServiceManager(context);
             }
             sServiceManager.bindServiceSync(context);
         }
 
         try {
-            Executor executorForCallback =
-                    (executor != null)? executor: (cmd) -> cmd.run();
-
             sServiceManager.mExtensionService.initialize(version,
                     new IOnExtensionsInitializedCallback.Stub() {
                 @Override
                 public void onSuccess() throws RemoteException {
-                    executorForCallback.execute( () -> {
-                        if (callback != null) {
-                            callback.onSuccess();
-                        }
-                        Log.d(TAG, "initialize success!");
+                    executor.execute( () -> {
+                        callback.onSuccess();
+                        Log.d(TAG, "success!");
                     });
                 }
 
                 @Override
                 public void onFailure(int error) throws RemoteException {
-                    executorForCallback.execute( () -> {
-                        if (callback != null) {
-                            callback.onFailure(error);
-                        }
-                        Log.d(TAG, "initialize failed! error=" + error);
+                    executor.execute( () -> {
+                        callback.onFailure(error);
                     });
                 }
             });
@@ -95,16 +87,14 @@ public class ServiceManager {
         return sServiceManager;
     }
 
-    public ServiceManager(@NonNull Context context, @NonNull String version) {
+    public ServiceManager(@NonNull Context context) {
         mContext = context;
-        mVersion = version;
     }
 
-    private final Context mContext;
-    private final String mVersion;
+    Context mContext;
 
-    private ServiceConnection mServiceConnection;
-    private IExtensionsService mExtensionService;
+    ServiceConnection mServiceConnection;
+    IExtensionsService mExtensionService;
 
     void bindServiceSync(Context context) {
         if (mServiceConnection == null) {
@@ -171,7 +161,7 @@ public class ServiceManager {
         try {
             synchronized (mLock) {
                 if (mExtensionService == null) {
-                    init(mContext, mVersion, null, null);
+                    bindServiceSync(mContext);
                 }
             }
             return mExtensionService.initializeAdvancedExtension(extensionType);
