@@ -43,6 +43,7 @@ import android.hardware.camera2.params.StreamConfiguration;
 import android.hardware.camera2.params.StreamConfigurationDuration;
 import android.hardware.camera2.params.StreamConfigurationMap;
 import android.os.IBinder;
+import android.util.Log;
 import android.util.Pair;
 import android.util.Range;
 import android.util.Size;
@@ -104,9 +105,29 @@ public class EyesFreeVidService extends CameraExtensionService {
             super(cameraManager);
         }
 
+        private boolean hasFocuser(CameraCharacteristics chars) {
+            Float minFocusDistance = chars.get(
+                    CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);
+            if (minFocusDistance == null) {
+                Log.d(TAG, "No LENS_INFO_MINIMUM_FOCUS_DISTANCE info");
+                return false;
+            }
+
+            if (minFocusDistance > 0.f) {
+                return true;
+            }
+            return false;
+        }
+
         @Override
         public boolean isExtensionAvailable(String cameraId,
                 CharacteristicsMap charsMap) {
+            CameraCharacteristics chars = charsMap.get(cameraId);
+            if (chars != null && !hasFocuser(chars)) {
+                Log.d(TAG, "isExtensionAvailable - Camera " + cameraId
+                        + " is a fixed-focus device. Returning false.");
+                return false;
+            }
             return true;
         }
 
