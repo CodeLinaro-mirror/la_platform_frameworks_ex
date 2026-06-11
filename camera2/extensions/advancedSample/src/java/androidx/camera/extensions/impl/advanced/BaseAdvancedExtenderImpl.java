@@ -16,15 +16,11 @@
 
 package androidx.camera.extensions.impl.advanced;
 
-import androidx.camera.extensions.impl.advanced.JpegEncoder;
-
-import static  androidx.camera.extensions.impl.advanced.JpegEncoder.JPEG_DEFAULT_QUALITY;
-import static androidx.camera.extensions.impl.advanced.JpegEncoder.JPEG_DEFAULT_ROTATION;
-
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.ColorSpace;
 import android.graphics.ImageFormat;
+import android.hardware.HardwareBuffer;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraCharacteristics.Key;
 import android.hardware.camera2.CameraDevice;
@@ -65,14 +61,6 @@ import java.util.Set;
 
 @SuppressLint("UnknownNullness")
 public abstract class BaseAdvancedExtenderImpl implements AdvancedExtenderImpl {
-
-    static {
-        try {
-            System.loadLibrary("encoderjpeg_jni");
-        } catch (UnsatisfiedLinkError e) {
-            Log.e("BaseAdvancedExtenderImpl", "libencoderjpeg_jni not loaded");
-        }
-    }
 
     protected CameraCharacteristics mCameraCharacteristics;
     protected String mCameraId;
@@ -175,13 +163,12 @@ public abstract class BaseAdvancedExtenderImpl implements AdvancedExtenderImpl {
                 new HashMap<>();
         protected HashMap<Integer, Pair<ImageReferenceImpl, TotalCaptureResult>> mPostviewResults =
                 new HashMap<>();
+
         protected RequestProcessorImpl mRequestProcessor;
 
         protected List<Integer> mCaptureIdList = List.of(DEFAULT_CAPTURE_ID);
 
         protected AtomicInteger mNextCaptureSequenceId = new AtomicInteger(1);
-
-        protected boolean mProcessCapture = true;
 
         protected void appendTag(String tag) {
             TAG += tag;
@@ -208,78 +195,34 @@ public abstract class BaseAdvancedExtenderImpl implements AdvancedExtenderImpl {
             // Preview
             if (mPreviewOutputSurfaceConfig.getSurface() != null) {
                 Camera2OutputConfigImplBuilder previewOutputConfigBuilder;
-
                 previewOutputConfigBuilder =
                         Camera2OutputConfigImplBuilder.newSurfaceConfig(
                             mPreviewOutputSurfaceConfig.getSurface());
-
                 previewOutputConfigBuilder.setDynamicRangeProfile(
                         mPreviewOutputSurfaceConfig.getDynamicRangeProfile());
-
                 mPreviewOutputConfig = previewOutputConfigBuilder.build();
-
                 builder.addOutputConfig(mPreviewOutputConfig);
             }
 
             // Image Capture
             if (mCaptureOutputSurfaceConfig.getSurface() != null) {
-
-                // For this sample, DEPTH_JPEG, JPEG_R or YCBCR_P010 will not be processed
-                if (isJpegR(mCaptureOutputSurfaceConfig) ||
-                        isDepthJpeg(mCaptureOutputSurfaceConfig)) {
-                    Camera2OutputConfigImplBuilder captureOutputConfigBuilder;
-
-                    captureOutputConfigBuilder =
-                            Camera2OutputConfigImplBuilder.newSurfaceConfig(
-                                        mCaptureOutputSurfaceConfig.getSurface());
-
-                    mCaptureOutputConfig = captureOutputConfigBuilder.build();
-
-                    builder.addOutputConfig(mCaptureOutputConfig);
-                    mProcessCapture = false;
-                } else if (mCaptureOutputSurfaceConfig.getImageFormat() == ImageFormat.YCBCR_P010) {
-                    Camera2OutputConfigImplBuilder captureOutputConfigBuilder;
-
-                    captureOutputConfigBuilder =
-                            Camera2OutputConfigImplBuilder.newSurfaceConfig(
-                                        mCaptureOutputSurfaceConfig.getSurface());
-
-                    captureOutputConfigBuilder.setDynamicRangeProfile(
-                                mCaptureOutputSurfaceConfig.getDynamicRangeProfile());
-
-                    mCaptureOutputConfig = captureOutputConfigBuilder.build();
-
-                    builder.addOutputConfig(mCaptureOutputConfig);
-                    mProcessCapture = false;
-                } else {
-                    Camera2OutputConfigImplBuilder captureOutputConfigBuilder;
-
-                    captureOutputConfigBuilder =
-                            Camera2OutputConfigImplBuilder.newImageReaderConfig(
-                                    mCaptureOutputSurfaceConfig.getSize(),
-                                    ImageFormat.YUV_420_888,
-                                    BASIC_CAPTURE_PROCESS_MAX_IMAGES,
-                                    mCaptureOutputSurfaceConfig.getUsage());
-
-                    mCaptureOutputConfig = captureOutputConfigBuilder.build();
-
-                    builder.addOutputConfig(mCaptureOutputConfig);
-                }
+                Camera2OutputConfigImplBuilder captureOutputConfigBuilder;
+                captureOutputConfigBuilder =
+                        Camera2OutputConfigImplBuilder.newSurfaceConfig(
+                                mCaptureOutputSurfaceConfig.getSurface());
+                captureOutputConfigBuilder.setDynamicRangeProfile(
+                        mCaptureOutputSurfaceConfig.getDynamicRangeProfile());
+                mCaptureOutputConfig = captureOutputConfigBuilder.build();
+                builder.addOutputConfig(mCaptureOutputConfig);
             }
 
             // Postview
             if (mPostviewOutputSurfaceConfig.getSurface() != null) {
                 Camera2OutputConfigImplBuilder postviewOutputConfigBuilder;
-
                 postviewOutputConfigBuilder =
-                        Camera2OutputConfigImplBuilder.newImageReaderConfig(
-                                mPostviewOutputSurfaceConfig.getSize(),
-                                ImageFormat.YUV_420_888,
-                                BASIC_CAPTURE_PROCESS_MAX_IMAGES,
-                                mPostviewOutputSurfaceConfig.getUsage());
-
+                        Camera2OutputConfigImplBuilder.newSurfaceConfig(
+                                mPostviewOutputSurfaceConfig.getSurface());
                 mPostviewOutputConfig = postviewOutputConfigBuilder.build();
-
                 builder.addOutputConfig(mPostviewOutputConfig);
             }
 
@@ -336,17 +279,6 @@ public abstract class BaseAdvancedExtenderImpl implements AdvancedExtenderImpl {
 
         @Override
         public void deInitSession() {
-            synchronized (mLockImageWriter) {
-                if (mCaptureSurfaceImageWriter != null) {
-                    mCaptureSurfaceImageWriter.close();
-                    mCaptureSurfaceImageWriter = null;
-                }
-
-                if (mPostviewSurfaceImageWriter != null) {
-                    mPostviewSurfaceImageWriter.close();
-                    mPostviewSurfaceImageWriter = null;
-                }
-            }
         }
 
         @Override
@@ -368,27 +300,6 @@ public abstract class BaseAdvancedExtenderImpl implements AdvancedExtenderImpl {
                     builder.setParameters(key, value);
                 }
             }
-        }
-
-        protected boolean isJpegR(OutputSurfaceImpl surfaceConfig) {
-            // The surface configuration format for JPEG_R can be specified in either format.
-            // Camera2 uses HAL_PIXEL_FORMAT_BLOB and CameraX uses ImageFormat.JPEG_R.
-            return ((surfaceConfig.getImageFormat() == JpegEncoder.HAL_PIXEL_FORMAT_BLOB) &&
-                    (surfaceConfig.getDataspace() == DataSpace.DATASPACE_JPEG_R)) ||
-                    (surfaceConfig.getImageFormat() == ImageFormat.JPEG_R);
-        }
-
-        protected boolean isDepthJpeg(OutputSurfaceImpl surfaceConfig) {
-            // The surface configuration format for DepthJpeg can be specified in either format.
-            // Camera2 uses HAL_PIXEL_FORMAT_BLOB and CameraX uses ImageFormat.DEPTH_JPEG.
-            return ((surfaceConfig.getImageFormat() == JpegEncoder.HAL_PIXEL_FORMAT_BLOB) &&
-                    (surfaceConfig.getDataspace() == DataSpace.DATASPACE_DYNAMIC_DEPTH)) ||
-                    (surfaceConfig.getImageFormat() == ImageFormat.DEPTH_JPEG);
-        }
-
-        protected boolean isJpeg(OutputSurfaceImpl surfaceConfig) {
-            return (JpegEncoder.imageFormatToPublic(surfaceConfig.getImageFormat()) ==
-                    ImageFormat.JPEG) || (surfaceConfig.getImageFormat() == ImageFormat.JPEG);
         }
 
         protected void addTriggerRequestKeys(RequestBuilder builder,
@@ -465,52 +376,10 @@ public abstract class BaseAdvancedExtenderImpl implements AdvancedExtenderImpl {
         @Override
         public void onCaptureSessionStart(@NonNull RequestProcessorImpl requestProcessor) {
             mRequestProcessor = requestProcessor;
-
-            if (mCaptureOutputSurfaceConfig.getSurface() != null) {
-                synchronized (mLockImageWriter) {
-                    if (mProcessCapture) {
-                        if (isJpeg(mCaptureOutputSurfaceConfig)) {
-                            mCaptureSurfaceImageWriter = new ImageWriter
-                                    .Builder(mCaptureOutputSurfaceConfig.getSurface())
-                                    .setImageFormat(ImageFormat.JPEG)
-                                    .setMaxImages(MAX_NUM_IMAGES)
-                                    // For JPEG format, width x height should be set to (w*h) x 1
-                                    // since the JPEG image is returned as a 1D byte array
-                                    .setWidthAndHeight(
-                                            mCaptureOutputSurfaceConfig.getSize().getWidth()
-                                            * mCaptureOutputSurfaceConfig.getSize().getHeight(),
-                                            1)
-                                    .build();
-                        } else {
-                            mCaptureSurfaceImageWriter = new ImageWriter
-                                    .Builder(mCaptureOutputSurfaceConfig.getSurface())
-                                    .setImageFormat(mCaptureOutputSurfaceConfig.getImageFormat())
-                                    .setMaxImages(MAX_NUM_IMAGES)
-                                    .build();
-                        }
-                    }
-                }
-            }
-
-            if (mPostviewOutputSurfaceConfig != null
-                    && mPostviewOutputSurfaceConfig.getSurface() != null) {
-                synchronized (mLockImageWriter) {
-                    mPostviewSurfaceImageWriter = new ImageWriter
-                            .Builder(mPostviewOutputSurfaceConfig.getSurface())
-                            .setImageFormat(mPostviewOutputSurfaceConfig.getImageFormat())
-                            .setMaxImages(MAX_NUM_IMAGES)
-                            .build();
-                }
-            }
         }
 
         @Override
         public void onCaptureSessionEnd() {
-            synchronized (this) {
-                mImageCaptureCaptureResultImageMatcher.clear();
-                mPostviewCaptureCaptureResultImageMatcher.clear();
-            }
-
             mRequestProcessor = null;
         }
 
@@ -640,19 +509,7 @@ public abstract class BaseAdvancedExtenderImpl implements AdvancedExtenderImpl {
 
                     addCaptureResultKeys(seqId, totalCaptureResult, captureCallback);
 
-                    if (isPostviewRequest && mPostviewOutputSurfaceConfig != null) {
-                        mPostviewCaptureCaptureResultImageMatcher.setCameraCaptureCallback(
-                            totalCaptureResult,
-                            requestProcessorRequest.getCaptureStageId());
-                    }
-
-                    if (!mProcessCapture) {
-                        captureCallback.onCaptureProcessStarted(seqId);
-                    } else {
-                        mImageCaptureCaptureResultImageMatcher.setCameraCaptureCallback(
-                                totalCaptureResult,
-                                requestProcessorRequest.getCaptureStageId());
-                    }
+                    captureCallback.onCaptureProcessStarted(seqId);
                 }
 
                 @Override
@@ -683,130 +540,7 @@ public abstract class BaseAdvancedExtenderImpl implements AdvancedExtenderImpl {
 
             mRequestProcessor.submit(requestList, callback);
 
-            if (isPostviewRequest && mPostviewOutputSurfaceConfig != null &&
-                    mPostviewOutputSurfaceConfig.getSurface() != null) {
-                mRequestProcessor.setImageProcessor(mPostviewOutputConfig.getId(),
-                        new ImageProcessorImpl() {
-                                @Override
-                                public void onNextImageAvailable(int outputStreamId,
-                                        long timestampNs,
-                                        @NonNull ImageReferenceImpl imgReferenceImpl,
-                                        @Nullable String physicalCameraId) {
-                                    mPostviewCaptureCaptureResultImageMatcher
-                                            .setInputImage(imgReferenceImpl);
-                                }
-                });
-
-                mPostviewCaptureCaptureResultImageMatcher.setImageReferenceListener(
-                        new CaptureResultImageMatcher.ImageReferenceListener() {
-                                    @Override
-                                    public void onImageReferenceIncoming(
-                                            @NonNull ImageReferenceImpl imageReferenceImpl,
-                                            @NonNull TotalCaptureResult totalCaptureResult,
-                                            int captureId) {
-                                        processImageCapture(imageReferenceImpl, totalCaptureResult,
-                                                captureId, true /*isPostview*/);
-                                    }
-                });
-            }
-
-            if (mCaptureOutputSurfaceConfig.getSurface() != null && mProcessCapture) {
-                mRequestProcessor.setImageProcessor(mCaptureOutputConfig.getId(),
-                        new ImageProcessorImpl() {
-                                @Override
-                                public void onNextImageAvailable(int outputStreamId,
-                                        long timestampNs,
-                                        @NonNull ImageReferenceImpl imgReferenceImpl,
-                                        @Nullable String physicalCameraId) {
-                                    mImageCaptureCaptureResultImageMatcher
-                                            .setInputImage(imgReferenceImpl);
-                                }
-                });
-
-                mImageCaptureCaptureResultImageMatcher.setImageReferenceListener(
-                        new CaptureResultImageMatcher.ImageReferenceListener() {
-                                    @Override
-                                    public void onImageReferenceIncoming(
-                                            @NonNull ImageReferenceImpl imageReferenceImpl,
-                                            @NonNull TotalCaptureResult totalCaptureResult,
-                                            int captureId) {
-                                        captureCallback.onCaptureProcessStarted(seqId);
-                                        processImageCapture(imageReferenceImpl, totalCaptureResult,
-                                                captureId, false /*isPostview*/);
-                                    }
-                });
-            }
-
             return seqId;
-        }
-
-        protected void processImageCapture(@NonNull ImageReferenceImpl imageReferenceImpl,
-                @NonNull TotalCaptureResult totalCaptureResult, int captureId,
-                boolean isPostview) {
-
-            HashMap<Integer, Pair<ImageReferenceImpl, TotalCaptureResult>> captureResults =
-                    isPostview ? mPostviewResults : mCaptureResults;
-            ImageWriter imageWriter = isPostview ? mPostviewSurfaceImageWriter :
-                    mCaptureSurfaceImageWriter;
-
-            captureResults.put(captureId, new Pair<>(imageReferenceImpl, totalCaptureResult));
-
-            if (captureResults.keySet().containsAll(mCaptureIdList)) {
-                List<Pair<ImageReferenceImpl, TotalCaptureResult>> imageDataPairs =
-                        new ArrayList<>(captureResults.values());
-
-                Image resultImage = null;
-                int captureSurfaceWriterImageFormat = ImageFormat.UNKNOWN;
-                synchronized (mLockImageWriter) {
-                    resultImage = imageWriter.dequeueInputImage();
-                    captureSurfaceWriterImageFormat = imageWriter.getFormat();
-                }
-
-                if (captureSurfaceWriterImageFormat == ImageFormat.JPEG) {
-                    // Simple processing sample that encodes image from YUV to JPEG
-                    Image yuvImage = imageDataPairs.get(DEFAULT_CAPTURE_ID).first.get();
-
-                    Integer jpegOrientation = JPEG_DEFAULT_ROTATION;
-
-                    synchronized (mLock) {
-                        if (mParameters.get(CaptureRequest.JPEG_ORIENTATION) != null) {
-                            jpegOrientation =
-                                    (Integer) mParameters.get(CaptureRequest.JPEG_ORIENTATION);
-                        }
-                    }
-
-                    JpegEncoder.encodeToJpeg(yuvImage, resultImage, jpegOrientation,
-                            JPEG_DEFAULT_QUALITY);
-
-                    resultImage.setTimestamp(yuvImage.getTimestamp());
-
-                } else {
-                    // Simple processing sample that transfers bytes and returns image as is
-                    ByteBuffer yByteBuffer = resultImage.getPlanes()[0].getBuffer();
-                    ByteBuffer uByteBuffer = resultImage.getPlanes()[2].getBuffer();
-                    ByteBuffer vByteBuffer = resultImage.getPlanes()[1].getBuffer();
-
-                    yByteBuffer.put(imageDataPairs.get(
-                            DEFAULT_CAPTURE_ID).first.get().getPlanes()[0].getBuffer());
-                    uByteBuffer.put(imageDataPairs.get(
-                            DEFAULT_CAPTURE_ID).first.get().getPlanes()[2].getBuffer());
-                    vByteBuffer.put(imageDataPairs.get(
-                            DEFAULT_CAPTURE_ID).first.get().getPlanes()[1].getBuffer());
-
-                    resultImage.setTimestamp(imageDataPairs.get(
-                                DEFAULT_CAPTURE_ID).first.get().getTimestamp());
-                }
-
-                synchronized (mLockImageWriter) {
-                    imageWriter.queueInputImage(resultImage);
-                }
-
-                for (Pair<ImageReferenceImpl, TotalCaptureResult> val : captureResults.values()) {
-                    val.first.decrement();
-                }
-            } else {
-                Log.w(TAG, "Unable to process, waiting for all images");
-            }
         }
 
         @Override

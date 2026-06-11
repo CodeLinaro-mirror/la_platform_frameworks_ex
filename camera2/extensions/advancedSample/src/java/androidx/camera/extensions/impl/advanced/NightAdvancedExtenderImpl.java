@@ -73,7 +73,6 @@ public class NightAdvancedExtenderImpl extends BaseAdvancedExtenderImpl {
     public class NightAdvancedSessionProcessor extends BaseAdvancedSessionProcessor {
 
         protected boolean mProcessPreview = true;
-
         public NightAdvancedSessionProcessor() {
             appendTag("::Night");
         }
@@ -131,48 +130,14 @@ public class NightAdvancedExtenderImpl extends BaseAdvancedExtenderImpl {
 
             // Image Capture
             if (mCaptureOutputSurfaceConfig.getSurface() != null) {
-
-                // For this sample, DEPTH_JPEG, JPEG_R or YCBCR_P010 will not be processed
-                if (isJpegR(mCaptureOutputSurfaceConfig) ||
-                        isDepthJpeg(mCaptureOutputSurfaceConfig)) {
-                    Camera2OutputConfigImplBuilder captureOutputConfigBuilder;
-
-                    captureOutputConfigBuilder =
-                            Camera2OutputConfigImplBuilder.newSurfaceConfig(
-                                        mCaptureOutputSurfaceConfig.getSurface());
-
-                    mCaptureOutputConfig = captureOutputConfigBuilder.build();
-
-                    builder.addOutputConfig(mCaptureOutputConfig);
-                    mProcessCapture = false;
-                } else if (mCaptureOutputSurfaceConfig.getImageFormat() == ImageFormat.YCBCR_P010) {
-                    Camera2OutputConfigImplBuilder captureOutputConfigBuilder;
-
-                    captureOutputConfigBuilder =
-                            Camera2OutputConfigImplBuilder.newSurfaceConfig(
-                                        mCaptureOutputSurfaceConfig.getSurface());
-
-                    captureOutputConfigBuilder.setDynamicRangeProfile(
-                            mCaptureOutputSurfaceConfig.getDynamicRangeProfile());
-
-                    mCaptureOutputConfig = captureOutputConfigBuilder.build();
-
-                    builder.addOutputConfig(mCaptureOutputConfig);
-                    mProcessCapture = false;
-                } else {
-                    Camera2OutputConfigImplBuilder captureOutputConfigBuilder;
-
-                    captureOutputConfigBuilder =
-                            Camera2OutputConfigImplBuilder.newImageReaderConfig(
-                                    mCaptureOutputSurfaceConfig.getSize(),
-                                    ImageFormat.YUV_420_888,
-                                    BASIC_CAPTURE_PROCESS_MAX_IMAGES,
-                                    mCaptureOutputSurfaceConfig.getUsage());
-
-                    mCaptureOutputConfig = captureOutputConfigBuilder.build();
-
-                    builder.addOutputConfig(mCaptureOutputConfig);
-                }
+                Camera2OutputConfigImplBuilder captureOutputConfigBuilder;
+                captureOutputConfigBuilder =
+                        Camera2OutputConfigImplBuilder.newSurfaceConfig(
+                                    mCaptureOutputSurfaceConfig.getSurface());
+                captureOutputConfigBuilder.setDynamicRangeProfile(
+                        mCaptureOutputSurfaceConfig.getDynamicRangeProfile());
+                mCaptureOutputConfig = captureOutputConfigBuilder.build();
+                builder.addOutputConfig(mCaptureOutputConfig);
             }
 
             builder.setColorSpace(surfaceConfigs.getColorSpace());
