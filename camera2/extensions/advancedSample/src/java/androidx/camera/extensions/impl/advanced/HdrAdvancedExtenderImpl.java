@@ -16,11 +16,7 @@
 
 package androidx.camera.extensions.impl.advanced;
 
-import androidx.camera.extensions.impl.advanced.JpegEncoder;
 import androidx.camera.extensions.impl.advanced.BaseAdvancedExtenderImpl.BaseAdvancedSessionProcessor;
-
-import static  androidx.camera.extensions.impl.advanced.JpegEncoder.JPEG_DEFAULT_QUALITY;
-import static androidx.camera.extensions.impl.advanced.JpegEncoder.JPEG_DEFAULT_ROTATION;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
@@ -130,11 +126,7 @@ public class HdrAdvancedExtenderImpl extends BaseAdvancedExtenderImpl {
         @Override
         public int startCapture(@NonNull CaptureCallback captureCallback) {
             List<RequestProcessorImpl.Request> requestList = new ArrayList<>();
-            if (mProcessCapture) {
-                addCaptureRequestParameters(requestList, false /*isPostviewRequest*/);
-            } else {
-                super.addCaptureRequestParameters(requestList, false /*isPostviewRequest*/);
-            }
+            super.addCaptureRequestParameters(requestList, false /*isPostviewRequest*/);
             final int seqId = mNextCaptureSequenceId.getAndIncrement();
 
             RequestProcessorImpl.Callback callback = new RequestProcessorImpl.Callback() {
@@ -143,7 +135,7 @@ public class HdrAdvancedExtenderImpl extends BaseAdvancedExtenderImpl {
                 @Override
                 public void onCaptureStarted(RequestProcessorImpl.Request request,
                         long frameNumber, long timestamp) {
-                    if (!mCaptureStarted || !mProcessCapture) {
+                    if (!mCaptureStarted) {
                         mCaptureStarted = true;
                         captureCallback.onCaptureStarted(seqId, timestamp);
                     }
@@ -161,14 +153,8 @@ public class HdrAdvancedExtenderImpl extends BaseAdvancedExtenderImpl {
                     RequestBuilder.RequestProcessorRequest requestProcessorRequest =
                             (RequestBuilder.RequestProcessorRequest) request;
 
-                    if (!mProcessCapture) {
-                        captureCallback.onCaptureProcessStarted(seqId);
-                        addCaptureResultKeys(seqId, totalCaptureResult, captureCallback);
-                    } else {
-                        mImageCaptureCaptureResultImageMatcher.setCameraCaptureCallback(
-                                totalCaptureResult,
-                                requestProcessorRequest.getCaptureStageId());
-                    }
+                    captureCallback.onCaptureProcessStarted(seqId);
+                    addCaptureResultKeys(seqId, totalCaptureResult, captureCallback);
                 }
 
                 @Override
@@ -199,38 +185,6 @@ public class HdrAdvancedExtenderImpl extends BaseAdvancedExtenderImpl {
 
             mRequestProcessor.submit(requestList, callback);
 
-            if (mCaptureOutputSurfaceConfig.getSurface() != null && mProcessCapture) {
-                mRequestProcessor.setImageProcessor(mCaptureOutputConfig.getId(),
-                        new ImageProcessorImpl() {
-                            boolean mCaptureStarted = false;
-                                @Override
-                                public void onNextImageAvailable(int outputStreamId,
-                                        long timestampNs,
-                                        @NonNull ImageReferenceImpl imgReferenceImpl,
-                                        @Nullable String physicalCameraId) {
-                                    mImageCaptureCaptureResultImageMatcher
-                                            .setInputImage(imgReferenceImpl);
-
-                                    if (!mCaptureStarted) {
-                                        mCaptureStarted = true;
-                                        captureCallback.onCaptureProcessStarted(seqId);
-                                    }
-                                }
-                });
-
-                mImageCaptureCaptureResultImageMatcher.setImageReferenceListener(
-                        new CaptureResultImageMatcher.ImageReferenceListener() {
-                                    @Override
-                                    public void onImageReferenceIncoming(
-                                            @NonNull ImageReferenceImpl imageReferenceImpl,
-                                            @NonNull TotalCaptureResult totalCaptureResult,
-                                            int captureId) {
-                                        processImageCapture(imageReferenceImpl, totalCaptureResult,
-                                                captureId, seqId, captureCallback);
-                                    }
-                });
-            }
-
             return seqId;
         }
 
@@ -247,49 +201,25 @@ public class HdrAdvancedExtenderImpl extends BaseAdvancedExtenderImpl {
                         new ArrayList<>(mCaptureResults.values());
 
                 Image resultImage = null;
-                int captureSurfaceWriterImageFormat = ImageFormat.UNKNOWN;
                 synchronized (mLockImageWriter) {
                     resultImage = mCaptureSurfaceImageWriter.dequeueInputImage();
-                    captureSurfaceWriterImageFormat = mCaptureSurfaceImageWriter.getFormat();
                 }
 
-                if (captureSurfaceWriterImageFormat == ImageFormat.JPEG) {
-                    Image yuvImage = imageDataPairs.get(NORMAL_EXPOSED_CAPTURE_ID).first.get();
+                ByteBuffer yByteBuffer = resultImage.getPlanes()[0].getBuffer();
+                ByteBuffer uByteBuffer = resultImage.getPlanes()[2].getBuffer();
+                ByteBuffer vByteBuffer = resultImage.getPlanes()[1].getBuffer();
 
-                    Integer jpegOrientation = JPEG_DEFAULT_ROTATION;
+                yByteBuffer.put(imageDataPairs.get(
+                    NORMAL_EXPOSED_CAPTURE_ID).first.get().getPlanes()[0].getBuffer());
+                uByteBuffer.put(imageDataPairs.get(
+                    NORMAL_EXPOSED_CAPTURE_ID).first.get().getPlanes()[2].getBuffer());
+                vByteBuffer.put(imageDataPairs.get(
+                    NORMAL_EXPOSED_CAPTURE_ID).first.get().getPlanes()[1].getBuffer());
 
-                    synchronized (mLock) {
-                        if (mParameters.get(CaptureRequest.JPEG_ORIENTATION) != null) {
-                            jpegOrientation =
-                                    (Integer) mParameters.get(CaptureRequest.JPEG_ORIENTATION);
-                        }
-                    }
-
-                    JpegEncoder.encodeToJpeg(yuvImage, resultImage, jpegOrientation,
-                            JPEG_DEFAULT_QUALITY);
-
-                    addCaptureResultKeys(seqId, imageDataPairs.get(UNDER_EXPOSED_CAPTURE_ID)
-                            .second, captureCallback);
-                    resultImage.setTimestamp(imageDataPairs.get(UNDER_EXPOSED_CAPTURE_ID)
-                            .first.get().getTimestamp());
-
-                } else {
-                    ByteBuffer yByteBuffer = resultImage.getPlanes()[0].getBuffer();
-                    ByteBuffer uByteBuffer = resultImage.getPlanes()[2].getBuffer();
-                    ByteBuffer vByteBuffer = resultImage.getPlanes()[1].getBuffer();
-
-                    yByteBuffer.put(imageDataPairs.get(
-                        NORMAL_EXPOSED_CAPTURE_ID).first.get().getPlanes()[0].getBuffer());
-                    uByteBuffer.put(imageDataPairs.get(
-                        NORMAL_EXPOSED_CAPTURE_ID).first.get().getPlanes()[2].getBuffer());
-                    vByteBuffer.put(imageDataPairs.get(
-                        NORMAL_EXPOSED_CAPTURE_ID).first.get().getPlanes()[1].getBuffer());
-
-                    addCaptureResultKeys(seqId, imageDataPairs.get(UNDER_EXPOSED_CAPTURE_ID)
-                            .second, captureCallback);
-                    resultImage.setTimestamp(imageDataPairs.get(
-                        UNDER_EXPOSED_CAPTURE_ID).first.get().getTimestamp());
-                }
+                addCaptureResultKeys(seqId, imageDataPairs.get(UNDER_EXPOSED_CAPTURE_ID)
+                        .second, captureCallback);
+                resultImage.setTimestamp(imageDataPairs.get(
+                    UNDER_EXPOSED_CAPTURE_ID).first.get().getTimestamp());
 
                 synchronized (mLockImageWriter) {
                     mCaptureSurfaceImageWriter.queueInputImage(resultImage);
