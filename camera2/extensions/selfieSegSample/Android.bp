@@ -17,7 +17,7 @@ package {
 }
 
 android_app {
-    name: "EyesFreeVidService",
+    name: "SelfieSegService",
     srcs: ["src/**/*.java"],
     static_libs: [
         "androidx.annotation_annotation",
@@ -25,15 +25,15 @@ android_app {
     ],
     platform_apis: true,
     system_ext_specific: true,
-    required: ["privapp-permissions-efv.xml"],
+    required: ["privapp-permissions-selfieseg.xml"],
     privileged: true,
     certificate: "platform",
 }
 
 prebuilt_etc {
-    name: "privapp-permissions-efv.xml",
+    name: "privapp-permissions-selfieseg.xml",
     system_ext_specific: true,
     sub_dir: "permissions",
-    src: "privapp-permissions-efv.xml",
+    src: "privapp-permissions-selfieseg.xml",
     filename_from_src: true,
 }

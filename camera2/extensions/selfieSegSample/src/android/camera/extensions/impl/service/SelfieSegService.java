@@ -53,9 +53,9 @@ import androidx.annotation.Nullable;
 
 import com.android.internal.camera.flags.Flags;
 
-public class EyesFreeVidService extends CameraExtensionService {
+public class SelfieSegService extends CameraExtensionService {
 
-    private static final String TAG = "EyesFreeVidService";
+    private static final String TAG = "SelfieSegService";
 
     private final Object mLock = new Object();
     @GuardedBy("mLock")
@@ -91,44 +91,20 @@ public class EyesFreeVidService extends CameraExtensionService {
 
         switch (extensionType) {
             case CameraExtensionCharacteristics.EXTENSION_FACE_RETOUCH:
-                return new AdvancedExtenderEyesFreeImpl(mCameraManager);
+                return new AdvancedExtenderFaceRetouchImpl(mCameraManager);
+            case CameraExtensionCharacteristics.EXTENSION_SELFIE_SEGMENTATION:
+                return new AdvancedExtenderSelfieSegImpl(mCameraManager);
             default:
                 return new AdvancedExtenderImpl(mCameraManager);
         }
     }
 
-    public static class AdvancedExtenderEyesFreeImpl extends AdvancedExtender {
-        private CameraCharacteristics mCameraCharacteristics;
-        private String mCameraId;
+    public static abstract class AdvancedExtenderImplBase extends AdvancedExtender {
+        protected CameraCharacteristics mCameraCharacteristics;
+        protected String mCameraId;
 
-        public AdvancedExtenderEyesFreeImpl(@NonNull CameraManager cameraManager) {
+        public AdvancedExtenderImplBase(@NonNull CameraManager cameraManager) {
             super(cameraManager);
-        }
-
-        private boolean hasFocuser(CameraCharacteristics chars) {
-            Float minFocusDistance = chars.get(
-                    CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);
-            if (minFocusDistance == null) {
-                Log.d(TAG, "No LENS_INFO_MINIMUM_FOCUS_DISTANCE info");
-                return false;
-            }
-
-            if (minFocusDistance > 0.f) {
-                return true;
-            }
-            return false;
-        }
-
-        @Override
-        public boolean isExtensionAvailable(String cameraId,
-                CharacteristicsMap charsMap) {
-            CameraCharacteristics chars = charsMap.get(cameraId);
-            if (chars != null && !hasFocuser(chars)) {
-                Log.d(TAG, "isExtensionAvailable - Camera " + cameraId
-                        + " is a fixed-focus device. Returning false.");
-                return false;
-            }
-            return true;
         }
 
         @Override
@@ -138,18 +114,15 @@ public class EyesFreeVidService extends CameraExtensionService {
         }
 
         @Override
-        public Map<Integer, List<Size>> getSupportedPreviewOutputResolutions(
-                String cameraId) {
-            return filterOutputResolutions(Arrays.asList(ImageFormat.YUV_420_888,
-                    ImageFormat.PRIVATE));
+        public Map<Integer, List<Size>> getSupportedPreviewOutputResolutions(String cameraId) {
+            return filterOutputResolutions(
+                    Arrays.asList(ImageFormat.YUV_420_888, ImageFormat.PRIVATE));
         }
 
         protected Map<Integer, List<Size>> filterOutputResolutions(List<Integer> formats) {
             Map<Integer, List<Size>> formatResolutions = new HashMap<>();
-
             StreamConfigurationMap map = mCameraCharacteristics.get(
                     CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
-
             if (map != null) {
                 for (Integer format : formats) {
                     if (map.getOutputSizes(format) != null) {
@@ -157,46 +130,11 @@ public class EyesFreeVidService extends CameraExtensionService {
                     }
                 }
             }
-
             return formatResolutions;
         }
 
         protected CameraCharacteristics getCameraCharacteristics() {
             return mCameraCharacteristics;
-        }
-
-        @Override
-        public Map<Integer, List<Size>> getSupportedCaptureOutputResolutions(
-                String cameraId) {
-            return filterOutputResolutions(Arrays.asList(ImageFormat.YUV_420_888,
-                    ImageFormat.JPEG, ImageFormat.JPEG_R, ImageFormat.YCBCR_P010));
-        }
-
-        @Override
-        public SessionProcessor getSessionProcessor() {
-            return new EyesFreeVidSessionProcessor(this);
-        }
-
-        @Override
-        public List<CaptureRequest.Key> getAvailableCaptureRequestKeys(
-                String cameraId) {
-            final CaptureRequest.Key [] CAPTURE_REQUEST_SET = {CaptureRequest.CONTROL_ZOOM_RATIO,
-                CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_REGIONS,
-                CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.JPEG_QUALITY,
-                CaptureRequest.JPEG_ORIENTATION
-            };
-            return Arrays.asList(CAPTURE_REQUEST_SET);
-        }
-
-        @Override
-        public List<CaptureResult.Key> getAvailableCaptureResultKeys(
-                String cameraId) {
-            final CaptureResult.Key [] CAPTURE_RESULT_SET = {CaptureResult.CONTROL_ZOOM_RATIO,
-                CaptureResult.CONTROL_AF_MODE, CaptureResult.CONTROL_AF_REGIONS,
-                CaptureResult.CONTROL_AF_TRIGGER, CaptureResult.CONTROL_AF_STATE,
-                CaptureResult.JPEG_QUALITY, CaptureResult.JPEG_ORIENTATION
-            };
-            return Arrays.asList(CAPTURE_RESULT_SET);
         }
 
         @FlaggedApi(Flags.FLAG_EFV_CAPTURE_LATENCY)
@@ -208,48 +146,37 @@ public class EyesFreeVidService extends CameraExtensionService {
         }
 
         @FlaggedApi(Flags.FLAG_EFV_CAPTURE_LATENCY)
-        @Override
-        public boolean isCaptureProcessProgressAvailable() {
-            return true;
-        }
-
-        @FlaggedApi(Flags.FLAG_EFV_CAPTURE_LATENCY)
-        @Override
-        public boolean isPostviewAvailable() {
-            return true;
-        }
-
-        @FlaggedApi(Flags.FLAG_EFV_CAPTURE_LATENCY)
         @NonNull
         @Override
         public Map<Integer, List<Size>> getSupportedPostviewOutputResolutions(
                 @NonNull Size captureSize) {
-            Map<Integer, List<Size>> ret =  new HashMap<>();
-
+            Map<Integer, List<Size>> ret = new HashMap<>();
             float targetAr = ((float) captureSize.getWidth()) / captureSize.getHeight();
-
-            List<Size> currFormatSizes = getSupportedCaptureOutputResolutions(
-                    mCameraId).get(ImageFormat.YUV_420_888);
+            List<Size> currFormatSizes = getSupportedCaptureOutputResolutions(mCameraId)
+                    .get(ImageFormat.YUV_420_888);
             if (currFormatSizes != null) {
                 List<Size> matches = new ArrayList<>();
-
                 for (Size s : currFormatSizes) {
                     float ar = ((float) s.getWidth()) / s.getHeight();
                     if ((s.equals(captureSize)) || (s.getWidth() > captureSize.getWidth())
-                            || (s.getHeight() > captureSize.getHeight()) ||
-                            (Math.abs(targetAr - ar) > .1f)) {
+                            || (s.getHeight() > captureSize.getHeight())
+                            || (Math.abs(targetAr - ar) > .1f)) {
                         continue;
                     }
-
                     matches.add(s);
                 }
-
                 if (!matches.isEmpty()) {
                     ret.put(ImageFormat.YUV_420_888, matches);
                 }
             }
-
             return ret;
+        }
+
+        protected abstract Set<Integer> getSupportedFormats();
+
+        protected void customizeCharacteristics(
+                List<Pair<CameraCharacteristics.Key, Object>> list) {
+            // Subclasses override to append custom characteristics
         }
 
         @FlaggedApi(Flags.FLAG_CAMERA_EXTENSIONS_CHARACTERISTICS_GET)
@@ -287,11 +214,7 @@ public class EyesFreeVidService extends CameraExtensionService {
                  extensionsCaps[i] = filtered.get(i);
             }
 
-            Set<Integer> supportedFormats = new HashSet<>( Arrays.asList(
-                    ImageFormat.YUV_420_888,
-                    ImageFormat.JPEG,
-                    ImageFormat.JPEG_R,
-                    ImageFormat.PRIVATE));
+            Set<Integer> supportedFormats = getSupportedFormats();
 
             StreamConfiguration[] configurations = mCameraCharacteristics
                     .get(CameraCharacteristics.SCALER_AVAILABLE_STREAM_CONFIGURATIONS);
@@ -329,6 +252,118 @@ public class EyesFreeVidService extends CameraExtensionService {
                     new StreamConfigurationDuration[tmpStallDurations.size()];
             filteredStallDurations = tmpStallDurations.toArray(filteredStallDurations);
 
+            List<Pair<CameraCharacteristics.Key, Object>> characteristicsList =
+                    new ArrayList<>(Arrays.asList(
+                            Pair.create(
+                                    CameraCharacteristics.SCALER_AVAILABLE_STREAM_CONFIGURATIONS,
+                                    filteredConfigurations),
+                            Pair.create(
+                                    CameraCharacteristics.SCALER_AVAILABLE_MIN_FRAME_DURATIONS,
+                                    filteredMinFrameDurations),
+                            Pair.create(
+                                    CameraCharacteristics.SCALER_AVAILABLE_STALL_DURATIONS,
+                                    filteredStallDurations),
+                            Pair.create(
+                                    CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES,
+                                    extensionsCaps),
+                            Pair.create(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE, zoomRange),
+                            Pair.create(
+                                    CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES,
+                                    new int[]{
+                                            CameraMetadata.CONTROL_AF_MODE_OFF,
+                                            CameraMetadata.CONTROL_AF_MODE_AUTO
+                                    })
+                    ));
+
+            customizeCharacteristics(characteristicsList);
+
+            return characteristicsList;
+        }
+    }
+
+    public static class AdvancedExtenderFaceRetouchImpl extends AdvancedExtenderImplBase {
+
+        public AdvancedExtenderFaceRetouchImpl(@NonNull CameraManager cameraManager) {
+            super(cameraManager);
+        }
+
+        private boolean hasFocuser(CameraCharacteristics chars) {
+            Float minFocusDistance = chars.get(
+                    CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);
+            if (minFocusDistance == null) {
+                Log.d(TAG, "No LENS_INFO_MINIMUM_FOCUS_DISTANCE info");
+                return false;
+            }
+            return minFocusDistance > 0.f;
+        }
+
+        @Override
+        public boolean isExtensionAvailable(String cameraId, CharacteristicsMap charsMap) {
+            CameraCharacteristics chars = charsMap.get(cameraId);
+            if (chars != null && !hasFocuser(chars)) {
+                Log.d(TAG, "isExtensionAvailable - Camera " + cameraId
+                        + " is a fixed-focus device. Returning false.");
+                return false;
+            }
+            return true;
+        }
+
+        @Override
+        public Map<Integer, List<Size>> getSupportedCaptureOutputResolutions(String cameraId) {
+            return filterOutputResolutions(Arrays.asList(ImageFormat.YUV_420_888,
+                    ImageFormat.JPEG, ImageFormat.JPEG_R, ImageFormat.YCBCR_P010));
+        }
+
+        @Override
+        public SessionProcessor getSessionProcessor() {
+            return new SelfieSegSessionProcessor(this,
+                    CameraExtensionCharacteristics.EXTENSION_FACE_RETOUCH);
+        }
+
+        @Override
+        public List<CaptureRequest.Key> getAvailableCaptureRequestKeys(String cameraId) {
+            final CaptureRequest.Key [] CAPTURE_REQUEST_SET = {CaptureRequest.CONTROL_ZOOM_RATIO,
+                CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_REGIONS,
+                CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.JPEG_QUALITY,
+                CaptureRequest.JPEG_ORIENTATION
+            };
+            return Arrays.asList(CAPTURE_REQUEST_SET);
+        }
+
+        @Override
+        public List<CaptureResult.Key> getAvailableCaptureResultKeys(String cameraId) {
+            final CaptureResult.Key [] CAPTURE_RESULT_SET = {CaptureResult.CONTROL_ZOOM_RATIO,
+                CaptureResult.CONTROL_AF_MODE, CaptureResult.CONTROL_AF_REGIONS,
+                CaptureResult.CONTROL_AF_TRIGGER, CaptureResult.CONTROL_AF_STATE,
+                CaptureResult.JPEG_QUALITY, CaptureResult.JPEG_ORIENTATION
+            };
+            return Arrays.asList(CAPTURE_RESULT_SET);
+        }
+
+        @FlaggedApi(Flags.FLAG_EFV_CAPTURE_LATENCY)
+        @Override
+        public boolean isCaptureProcessProgressAvailable() {
+            return true;
+        }
+
+        @FlaggedApi(Flags.FLAG_EFV_CAPTURE_LATENCY)
+        @Override
+        public boolean isPostviewAvailable() {
+            return true;
+        }
+
+        @Override
+        protected Set<Integer> getSupportedFormats() {
+            return new HashSet<>(Arrays.asList(
+                    ImageFormat.YUV_420_888,
+                    ImageFormat.JPEG,
+                    ImageFormat.JPEG_R,
+                    ImageFormat.PRIVATE));
+        }
+
+        @Override
+        protected void customizeCharacteristics(
+                List<Pair<CameraCharacteristics.Key, Object>> list) {
             long[] dynamicRangeProfileArray = new long[]{
                     DynamicRangeProfiles.HLG10,
                     DynamicRangeProfiles.HLG10 | DynamicRangeProfiles.STANDARD,
@@ -338,31 +373,15 @@ public class EyesFreeVidService extends CameraExtensionService {
                     ImageFormat.YCBCR_P010,
                     DynamicRangeProfiles.HLG10};
 
-            return Arrays.asList(
-                    Pair.create(CameraCharacteristics.SCALER_AVAILABLE_STREAM_CONFIGURATIONS,
-                            filteredConfigurations),
-                    Pair.create(CameraCharacteristics.SCALER_AVAILABLE_MIN_FRAME_DURATIONS,
-                            filteredMinFrameDurations),
-                    Pair.create(CameraCharacteristics.SCALER_AVAILABLE_STALL_DURATIONS,
-                            filteredStallDurations),
-                    Pair.create(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES,
-                            extensionsCaps),
-                    Pair.create(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE, zoomRange),
-                    Pair.create(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES,
-                            new int[]{
-                                    CameraMetadata.CONTROL_AF_MODE_OFF,
-                                    CameraMetadata.CONTROL_AF_MODE_AUTO
-                            }),
-                    Pair.create(
-                            CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES,
-                            new int[]{ CameraCharacteristics
-                                    .CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION
-                            }),
-                    Pair.create(REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES_MAP,
-                            dynamicRangeProfileArray),
-                    Pair.create(REQUEST_AVAILABLE_COLOR_SPACE_PROFILES_MAP,
-                            colorSpacesProfileArray)
-            );
+            list.add(Pair.create(
+                    CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES,
+                    new int[]{ CameraCharacteristics
+                            .CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION
+                    }));
+            list.add(Pair.create(REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES_MAP,
+                    dynamicRangeProfileArray));
+            list.add(Pair.create(REQUEST_AVAILABLE_COLOR_SPACE_PROFILES_MAP,
+                    colorSpacesProfileArray));
         }
     }
 
@@ -373,8 +392,7 @@ public class EyesFreeVidService extends CameraExtensionService {
         }
 
         @Override
-        public boolean isExtensionAvailable(String cameraId,
-                CharacteristicsMap charsMap) {
+        public boolean isExtensionAvailable(String cameraId, CharacteristicsMap charsMap) {
             return false;
         }
 
@@ -384,8 +402,7 @@ public class EyesFreeVidService extends CameraExtensionService {
         }
 
         @Override
-        public Map<Integer, List<Size>> getSupportedPreviewOutputResolutions(
-                String cameraId) {
+        public Map<Integer, List<Size>> getSupportedPreviewOutputResolutions(String cameraId) {
             throw new RuntimeException("Extension not supported");
         }
 
@@ -398,8 +415,7 @@ public class EyesFreeVidService extends CameraExtensionService {
         }
 
         @Override
-        public Map<Integer, List<Size>> getSupportedCaptureOutputResolutions(
-                String cameraId) {
+        public Map<Integer, List<Size>> getSupportedCaptureOutputResolutions(String cameraId) {
             throw new RuntimeException("Extension not supported");
         }
 
@@ -409,15 +425,12 @@ public class EyesFreeVidService extends CameraExtensionService {
         }
 
         @Override
-        public List<CaptureRequest.Key> getAvailableCaptureRequestKeys(
-                String cameraId) {
+        public List<CaptureRequest.Key> getAvailableCaptureRequestKeys(String cameraId) {
             throw new RuntimeException("Extension not supported");
-
         }
 
         @Override
-        public List<CaptureResult.Key> getAvailableCaptureResultKeys(
-                String cameraId) {
+        public List<CaptureResult.Key> getAvailableCaptureResultKeys(String cameraId) {
             throw new RuntimeException("Extension not supported");
         }
 
@@ -454,6 +467,65 @@ public class EyesFreeVidService extends CameraExtensionService {
         public List<Pair<CameraCharacteristics.Key, Object>>
                 getAvailableCharacteristicsKeyValues() {
             throw new RuntimeException("Extension not supported");
+        }
+    }
+
+    public static class AdvancedExtenderSelfieSegImpl extends AdvancedExtenderImplBase {
+
+        public AdvancedExtenderSelfieSegImpl(@NonNull CameraManager cameraManager) {
+            super(cameraManager);
+        }
+
+        @Override
+        public boolean isExtensionAvailable(String cameraId, CharacteristicsMap charsMap) {
+            return charsMap.get(cameraId).get(
+                    CameraCharacteristics.LENS_FACING) == CameraMetadata.LENS_FACING_FRONT;
+        }
+
+        @Override
+        public Map<Integer, List<Size>> getSupportedCaptureOutputResolutions(String cameraId) {
+            return filterOutputResolutions(Arrays.asList(
+                    ImageFormat.YUV_420_888, ImageFormat.JPEG, ImageFormat.PRIVATE));
+        }
+
+        @Override
+        public SessionProcessor getSessionProcessor() {
+            return new SelfieSegSessionProcessor(this,
+                    CameraExtensionCharacteristics.EXTENSION_SELFIE_SEGMENTATION);
+        }
+
+        @Override
+        public List<CaptureRequest.Key> getAvailableCaptureRequestKeys(String cameraId) {
+            return new ArrayList<>();
+        }
+
+        @Override
+        public List<CaptureResult.Key> getAvailableCaptureResultKeys(String cameraId) {
+            final CaptureResult.Key [] CAPTURE_RESULT_SET = {
+                CaptureResult.SENSOR_TIMESTAMP,
+                CaptureResult.EXTENSION_SELFIE_SEGMENTATION_PATH_DATA
+            };
+            return Arrays.asList(CAPTURE_RESULT_SET);
+        }
+
+        @FlaggedApi(Flags.FLAG_EFV_CAPTURE_LATENCY)
+        @Override
+        public boolean isCaptureProcessProgressAvailable() {
+            return false;
+        }
+
+        @FlaggedApi(Flags.FLAG_EFV_CAPTURE_LATENCY)
+        @Override
+        public boolean isPostviewAvailable() {
+            return false;
+        }
+
+        @Override
+        protected Set<Integer> getSupportedFormats() {
+            return new HashSet<>(Arrays.asList(
+                    ImageFormat.YUV_420_888,
+                    ImageFormat.JPEG,
+                    ImageFormat.PRIVATE));
         }
     }
 }

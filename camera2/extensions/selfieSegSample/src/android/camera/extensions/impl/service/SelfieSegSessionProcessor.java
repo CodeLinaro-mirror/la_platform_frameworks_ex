@@ -19,16 +19,19 @@ package android.camera.extensions.impl.service;
 import static org.junit.Assert.assertNull;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import android.annotation.FlaggedApi;
 import android.annotation.NonNull;
-import android.camera.extensions.impl.service.EyesFreeVidService.AdvancedExtenderEyesFreeImpl;
+import android.annotation.Nullable;
 import android.graphics.ImageFormat;
 import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraDevice;
@@ -36,11 +39,13 @@ import android.hardware.camera2.CaptureFailure;
 import android.hardware.camera2.CaptureRequest;
 import android.hardware.camera2.CaptureResult;
 import android.hardware.camera2.TotalCaptureResult;
+import android.hardware.camera2.CameraExtensionCharacteristics;
+import android.hardware.camera2.extension.AdvancedExtender;
 import android.hardware.camera2.extension.CameraConfiguration;
-import android.hardware.camera2.extension.CameraOutputSurface;
 import android.hardware.camera2.extension.CharacteristicsMap;
 import android.hardware.camera2.extension.ExtensionConfiguration;
 import android.hardware.camera2.extension.ExtensionOutputConfiguration;
+import android.hardware.camera2.extension.CameraOutputSurface;
 import android.hardware.camera2.extension.RequestProcessor;
 import android.hardware.camera2.extension.SessionProcessor;
 import android.hardware.camera2.utils.SurfaceUtils;
@@ -52,48 +57,59 @@ import android.os.HandlerThread;
 import android.os.IBinder;
 import android.util.Log;
 import android.util.Pair;
+import android.util.Size;
 import androidx.annotation.GuardedBy;
-import androidx.annotation.Nullable;
 
 import com.android.internal.camera.flags.Flags;
+import android.camera.extensions.impl.service.SelfieSegService.AdvancedExtenderImplBase;
 
-public class EyesFreeVidSessionProcessor extends SessionProcessor {
+/**
+ * SessionProcessor for the SelfieSeg (EXTENSION_SELFIE_SEGMENTATION) reference implementation.
+ * Handles both EXTENSION_FACE_RETOUCH (public test anchor) and EXTENSION_SELFIE_SEGMENTATION
+ * with conditional mock path data injection.
+ */
+public class SelfieSegSessionProcessor extends SessionProcessor {
 
-    private static final String TAG = "EyesFreeVidSessionProcessor";
+    private static final String TAG = "SelfieSegSessionProcessor";
 
-    protected static final int MAX_NUM_IMAGES = 10;
-    protected static final int CAPTURE_OUTPUT_ID = 0;
-    protected static final int PREVIEW_OUTPUT_ID = 1;
-    protected static final int POSTVIEW_OUTPUT_ID = 2;
+    private static final int MAX_NUM_IMAGES = 10;
+    private static final int CAPTURE_OUTPUT_ID = 0;
+    private static final int PREVIEW_OUTPUT_ID = 1;
+    private static final int POSTVIEW_OUTPUT_ID = 2;
 
-    protected HandlerThread mHandlerThread;
-    protected Handler mHandler;
+    private HandlerThread mHandlerThread;
+    private Handler mHandler;
 
-    protected CameraOutputSurface mPreviewOutputSurfaceConfig;
-    protected CameraOutputSurface mCaptureOutputSurfaceConfig;
-    protected CameraOutputSurface mPostviewutputSurfaceConfig;
+    private CameraOutputSurface mPreviewOutputSurfaceConfig;
+    private CameraOutputSurface mCaptureOutputSurfaceConfig;
+    private CameraOutputSurface mPostviewOutputSurfaceConfig;
 
-    protected final Object mParametersLock = new Object();
+    private final Object mParametersLock = new Object();
     @GuardedBy("mParametersLock")
-    protected HashMap<CaptureRequest.Key, Object> mParametersMap = new HashMap<>();
+    private HashMap<CaptureRequest.Key, Object> mParametersMap = new HashMap<>();
 
-    protected AtomicInteger mNextCaptureSequenceId = new AtomicInteger(1);
+    private AtomicInteger mNextCaptureSequenceId = new AtomicInteger(1);
 
-    protected final Object mLockPreviewSurfaceImageWriter = new Object();
+    private final Object mLockPreviewSurfaceImageWriter = new Object();
     @GuardedBy("mLockPreviewSurfaceImageWriter")
-    protected ImageWriter mPreviewSurfaceImageWriter;
+    private ImageWriter mPreviewSurfaceImageWriter;
 
-    protected RequestProcessor mRequestProcessor;
-    protected AdvancedExtenderEyesFreeImpl mAdvancedExtender;
-    protected ImageReader mPreviewImageReader;
-    protected String mCameraId;
+    private RequestProcessor mRequestProcessor;
+    private AdvancedExtender mAdvancedExtender;
+    private ImageReader mPreviewImageReader;
+    private String mCameraId;
+    private ImageListener mImageListener;
 
-    protected AtomicBoolean mOnCaptureSessionEndStarted = new AtomicBoolean(false);
+    private AtomicBoolean mOnCaptureSessionEndStarted = new AtomicBoolean(false);
 
-    protected EyesFreeVidSessionProcessor(AdvancedExtenderEyesFreeImpl advancedExtender) {
+    private final int mExtensionType;
+
+    public SelfieSegSessionProcessor(AdvancedExtenderImplBase advancedExtender, int extensionType) {
         mAdvancedExtender = advancedExtender;
+        mExtensionType = extensionType;
     }
 
+    @Override
     public ExtensionConfiguration initSession(@NonNull IBinder token,
             @NonNull String cameraId, @NonNull CharacteristicsMap map,
             @NonNull CameraOutputSurface previewSurface,
@@ -101,9 +117,30 @@ public class EyesFreeVidSessionProcessor extends SessionProcessor {
 
         Log.d(TAG, "initSession cameraId=" + cameraId);
 
+        mCameraId = cameraId;
         mPreviewOutputSurfaceConfig = previewSurface;
         mCaptureOutputSurfaceConfig = imageCaptureSurface;
 
+        return initialize();
+    }
+
+    @FlaggedApi(Flags.FLAG_EFV_CAPTURE_LATENCY)
+    @androidx.annotation.NonNull
+    @Override
+    public ExtensionConfiguration initSession(@androidx.annotation.NonNull IBinder token,
+            @androidx.annotation.NonNull String cameraId,
+            @androidx.annotation.NonNull CharacteristicsMap map,
+            @androidx.annotation.NonNull CameraConfiguration config) {
+        mCameraId = cameraId;
+        mPreviewOutputSurfaceConfig = config.getPreviewOutputSurface();
+        mCaptureOutputSurfaceConfig = config.getStillCaptureOutputSurface();
+        mPostviewOutputSurfaceConfig = config.getPostViewOutputSurface();
+        if (Flags.vendorDefinedCameraExtensions()) {
+            Map<CaptureRequest.Key<?>, Object> sessionParams = config.getSessionWideParams();
+            if (!sessionParams.isEmpty()) {
+                config.setSessionWideParams(sessionParams);
+            }
+        }
         return initialize();
     }
 
@@ -119,10 +156,10 @@ public class EyesFreeVidSessionProcessor extends SessionProcessor {
             outputs.add(captureConfig);
         }
 
-        if ((mPostviewutputSurfaceConfig != null) &&
-                (mPostviewutputSurfaceConfig.getSurface() != null)) {
+        if ((mPostviewOutputSurfaceConfig != null) &&
+                (mPostviewOutputSurfaceConfig.getSurface() != null)) {
             List<CameraOutputSurface> captureList =
-                    new ArrayList<>(List.of(mPostviewutputSurfaceConfig));
+                    new ArrayList<>(List.of(mPostviewOutputSurfaceConfig));
 
             ExtensionOutputConfiguration captureConfig = new ExtensionOutputConfiguration(
                     captureList, POSTVIEW_OUTPUT_ID, null, -1);
@@ -147,12 +184,12 @@ public class EyesFreeVidSessionProcessor extends SessionProcessor {
 
             ExtensionOutputConfiguration previewConfig = new ExtensionOutputConfiguration(
                     previewList, PREVIEW_OUTPUT_ID, null, -1);
-            outputs.add(previewConfig);
 
             if (Flags.multiResolutionConcurrentReaders()) {
                 previewConfig.setMultiResolutionImageReader(null);
                 assertNull(previewConfig.getMultiResolutionImageReader());
             }
+            outputs.add(previewConfig);
         }
 
         ExtensionConfiguration res = new ExtensionConfiguration(0 /*session type*/,
@@ -166,30 +203,16 @@ public class EyesFreeVidSessionProcessor extends SessionProcessor {
         return res;
     }
 
-    @FlaggedApi(Flags.FLAG_EFV_CAPTURE_LATENCY)
-    @androidx.annotation.NonNull
-    @Override
-    public ExtensionConfiguration initSession(@androidx.annotation.NonNull IBinder token,
-            @androidx.annotation.NonNull String cameraId,
-            @androidx.annotation.NonNull CharacteristicsMap map,
-            @androidx.annotation.NonNull CameraConfiguration config) {
-        mPreviewOutputSurfaceConfig = config.getPreviewOutputSurface();
-        mCaptureOutputSurfaceConfig = config.getStillCaptureOutputSurface();
-        mPostviewutputSurfaceConfig = config.getPostViewOutputSurface();
-        if (Flags.vendorDefinedCameraExtensions()) {
-            Map<CaptureRequest.Key<?>, Object> sessionParams = config.getSessionWideParams();
-            if (!sessionParams.isEmpty()) {
-                config.setSessionWideParams(sessionParams);
-            }
-        }
-        return initialize();
-    }
-
     @Override
     public void deInitSession(@NonNull IBinder token) {
         if (mPreviewImageReader != null) {
             mPreviewImageReader.close();
             mPreviewImageReader = null;
+        }
+
+        if (mImageListener != null) {
+            mImageListener.close();
+            mImageListener = null;
         }
 
         if (mHandlerThread != null){
@@ -210,34 +233,34 @@ public class EyesFreeVidSessionProcessor extends SessionProcessor {
     public void onCaptureSessionStart(@NonNull RequestProcessor requestProcessor,
             @NonNull String statsKey) {
         mRequestProcessor = requestProcessor;
-
         if (mPreviewOutputSurfaceConfig.getSurface() == null) {
             return;
-        }
-
-        synchronized (mLockPreviewSurfaceImageWriter) {
-            mPreviewSurfaceImageWriter = new ImageWriter
-                    .Builder(mPreviewOutputSurfaceConfig.getSurface())
-                    .setImageFormat(mPreviewOutputSurfaceConfig.getImageFormat())
-                    .setMaxImages(MAX_NUM_IMAGES)
-                    .build();
         }
 
         mHandlerThread = new HandlerThread(TAG);
         mHandlerThread.start();
         mHandler = new Handler(mHandlerThread.getLooper());
 
-        mPreviewImageReader.setOnImageAvailableListener(new ImageListener(), mHandler);
+        mImageListener = new ImageListener();
+        mPreviewImageReader.setOnImageAvailableListener(mImageListener, mHandler);
+        synchronized (mLockPreviewSurfaceImageWriter) {
+            mPreviewSurfaceImageWriter = new ImageWriter.Builder(
+                    mPreviewOutputSurfaceConfig.getSurface())
+                    .setImageFormat(mPreviewOutputSurfaceConfig.getImageFormat())
+                    .setMaxImages(MAX_NUM_IMAGES)
+                    .build();
+        }
     }
 
     @Override
     public void onCaptureSessionEnd() {
         mOnCaptureSessionEndStarted.set(true);
-
+        if (mPreviewImageReader != null) {
+            mPreviewImageReader.setOnImageAvailableListener(null, null);
+        }
         if (mRequestProcessor != null) {
             mRequestProcessor.abortCaptures();
         }
-
         mRequestProcessor = null;
     }
 
@@ -247,16 +270,16 @@ public class EyesFreeVidSessionProcessor extends SessionProcessor {
         List<Integer> outputConfigIds = new ArrayList<>(List.of(PREVIEW_OUTPUT_ID));
 
         RequestProcessor.Request requestRes;
-
         requestRes = new RequestProcessor.Request(outputConfigIds, convertParameterMapToList(),
                 CameraDevice.TEMPLATE_PREVIEW);
 
         final int seqId = mNextCaptureSequenceId.getAndIncrement();
 
         RequestProcessor.RequestCallback resCallback = new RequestProcessor.RequestCallback() {
+
             @Override
-            public void onCaptureStarted(RequestProcessor.Request request, long frameNumber,
-                    long timestamp) {
+            public void onCaptureStarted(RequestProcessor.Request request,
+                    long frameNumber, long timestamp) {
                 if (!mOnCaptureSessionEndStarted.get()) {
                     captureCallback.onCaptureStarted(seqId, timestamp);
                 }
@@ -316,7 +339,7 @@ public class EyesFreeVidSessionProcessor extends SessionProcessor {
         return seqId;
     }
 
-    protected void addCaptureResultKeys(
+    private void addCaptureResultKeys(
         @NonNull int seqId,
         @NonNull TotalCaptureResult result,
         @NonNull CaptureCallback captureCallback,
@@ -328,18 +351,96 @@ public class EyesFreeVidSessionProcessor extends SessionProcessor {
             List<CaptureResult.Key> captureResultKeys =
                     mAdvancedExtender.getAvailableCaptureResultKeys(mCameraId);
             HashMap<CaptureResult.Key, Object> captureResults = new HashMap<>();
-            for (CaptureResult.Key key : captureResultKeys) {
-                if (result.get(key) != null) {
-                    captureResults.put(key, result.get(key));
+            if (captureResultKeys != null) {
+                for (CaptureResult.Key key : captureResultKeys) {
+                    if (result.get(key) != null) {
+                        captureResults.put(key, result.get(key));
+                    }
                 }
             }
 
+            // Always preserve standard JPEG metadata for the framework's JPEG compiler
+            copyStandardJpegResultKeys(result, captureResults);
+
+            // Hook for custom/conditional key injection (e.g. Selfie Path data)
+            customizeCaptureResults(captureResults, shutterTimestamp);
 
             captureCallback.onCaptureCompleted(shutterTimestamp, seqId, captureResults);
         }
     }
 
-    protected List<Pair<CaptureRequest.Key, Object>> convertParameterMapToList() {
+    private void customizeCaptureResults(
+            @NonNull Map<CaptureResult.Key, Object> captureResults, long shutterTimestamp) {
+        // Inject the mock selfie segmentation path data only for the Selfie extension!
+        if (mExtensionType == CameraExtensionCharacteristics.EXTENSION_SELFIE_SEGMENTATION) {
+            float[] mockPathData = generateMockPathData(shutterTimestamp);
+            captureResults.put(CaptureResult.EXTENSION_SELFIE_SEGMENTATION_PATH_DATA, mockPathData);
+        }
+    }
+
+    private float[] generateMockPathData(long timestampNs) {
+        if (mPreviewOutputSurfaceConfig == null) {
+            return new float[0];
+        }
+
+        float width = mPreviewOutputSurfaceConfig.getSize().getWidth();
+        float height = mPreviewOutputSurfaceConfig.getSize().getHeight();
+
+        float scaleY = height / 480.0f;
+
+        float t = (float) (timestampNs % 5000000000L) / 5000000000L;
+        float angle = t * 2.0f * (float) Math.PI;
+        float radius = 50.0f * (float) (1.0 + 0.2 * Math.sin(angle * 3.0));
+
+        float centerX = width / 2.0f + 100.0f * (float) Math.cos(angle);
+        float centerY = height / 2.0f + 80.0f * (float) Math.sin(angle);
+
+        // TODO: b/517988641 - add detailed segmentation path documentation. We should mention
+        // that the path we are receiving is defined within the boundaries of the preview output
+        // and specifically how the coordinates are defined where is the origin (0,0) the maximum
+        // dimensions and so on.
+        List<Float> pathList = new ArrayList<>();
+
+        // 1. MOVE_TO center top
+        pathList.add(0.0f); // MOVE_TO verb
+        pathList.add(centerX);
+        pathList.add((centerY - radius) * scaleY);
+
+        // 2-9. CUBIC_TO segments for circle
+        float kappa = 0.5522848f; // Control point offset for circle
+        float ctrlDist = radius * kappa;
+
+        // Quad 1: Top-Right
+        pathList.add(4.0f); // CUBIC_TO verb
+        pathList.add(centerX + ctrlDist);
+        pathList.add((centerY - radius) * scaleY);
+        pathList.add(centerX + radius);
+        pathList.add((centerY - ctrlDist) * scaleY);
+        pathList.add(centerX + radius);
+        pathList.add(centerY * scaleY);
+
+        // Quad 2: Bottom-Right
+        pathList.add(4.0f);
+        pathList.add(centerX + radius);
+        pathList.add((centerY + ctrlDist) * scaleY);
+        pathList.add(centerX + ctrlDist);
+        pathList.add((centerY + radius) * scaleY);
+        pathList.add(centerX);
+        pathList.add((centerY + radius) * scaleY);
+
+        // 10. CLOSE
+        pathList.add(5.0f); // CLOSE verb
+
+        // Convert List<Float> to float[]
+        float[] pathData = new float[pathList.size()];
+        for (int i = 0; i < pathList.size(); i++) {
+            pathData[i] = pathList.get(i);
+        }
+
+        return pathData;
+    }
+
+    private List<Pair<CaptureRequest.Key, Object>> convertParameterMapToList() {
         List<Pair<CaptureRequest.Key, Object>> mParametersList = new ArrayList<>();
 
         synchronized(mParametersLock) {
@@ -365,9 +466,23 @@ public class EyesFreeVidSessionProcessor extends SessionProcessor {
         return startCapture(false /*isPostviewRequested*/, executor, captureCallback);
     }
 
+    @FlaggedApi(Flags.FLAG_EFV_CAPTURE_LATENCY)
+    @Override
+    public int startMultiFrameCapture(boolean isPostviewRequested,
+            @NonNull Executor executor, @NonNull CaptureCallback callback) {
+        return startCapture(isPostviewRequested, executor, callback);
+    }
+
+    @FlaggedApi(Flags.FLAG_EFV_CAPTURE_LATENCY)
+    @androidx.annotation.Nullable
+    @Override
+    public CaptureLatencyInfo getRealtimeStillCaptureLatency() {
+        return null;
+    }
+
     private int startCapture(boolean isPostviewRequested,
-            @androidx.annotation.NonNull Executor executor,
-            @androidx.annotation.NonNull CaptureCallback captureCallback) {
+            @NonNull Executor executor,
+            @NonNull CaptureCallback captureCallback) {
         List<Integer> outputConfigIds = new ArrayList<>(List.of(CAPTURE_OUTPUT_ID));
         if (isPostviewRequested) {
             outputConfigIds.add(POSTVIEW_OUTPUT_ID);
@@ -390,7 +505,6 @@ public class EyesFreeVidSessionProcessor extends SessionProcessor {
             @Override
             public void onCaptureProgressed(RequestProcessor.Request request,
                     CaptureResult partialResult) {
-
             }
 
             @Override
@@ -435,19 +549,20 @@ public class EyesFreeVidSessionProcessor extends SessionProcessor {
         return seqId;
     }
 
-    @FlaggedApi(Flags.FLAG_EFV_CAPTURE_LATENCY)
-    @Override
-    public int startMultiFrameCapture(boolean isPostviewRequested,
-            @androidx.annotation.NonNull Executor executor,
-            @androidx.annotation.NonNull CaptureCallback callback) {
-        return startCapture(isPostviewRequested, executor, callback);
-    }
+    private List<Pair<CaptureRequest.Key, Object>>
+            getTriggersRequestKeys(@NonNull CaptureRequest captureRequest) {
+        List<Pair<CaptureRequest.Key, Object>> parameters = new ArrayList<>();
+        List<CaptureRequest.Key> availableRequestKeys =
+                mAdvancedExtender.getAvailableCaptureRequestKeys(mCameraId);
 
-    @FlaggedApi(Flags.FLAG_EFV_CAPTURE_LATENCY)
-    @Nullable
-    @Override
-    public CaptureLatencyInfo getRealtimeStillCaptureLatency() {
-        return null;
+        for (CaptureRequest.Key<?> key : captureRequest.getKeys()) {
+            if (availableRequestKeys.contains(key)) {
+                Object value = captureRequest.get(key);
+                parameters.add(new Pair<>(key, value));
+            }
+        }
+
+        return parameters;
     }
 
     @Override
@@ -471,7 +586,6 @@ public class EyesFreeVidSessionProcessor extends SessionProcessor {
             @Override
             public void onCaptureProgressed(RequestProcessor.Request request,
                     CaptureResult partialResult) {
-
             }
 
             @Override
@@ -513,35 +627,39 @@ public class EyesFreeVidSessionProcessor extends SessionProcessor {
         return seqId;
     }
 
-    protected List<Pair<CaptureRequest.Key, Object>>
-            getTriggersRequestKeys(@NonNull CaptureRequest captureRequest) {
-        List<Pair<CaptureRequest.Key, Object>> parameters = new ArrayList<>();
-        List<CaptureRequest.Key> availableRequestKeys =
-                mAdvancedExtender.getAvailableCaptureRequestKeys(mCameraId);
-
-        for (CaptureRequest.Key<?> key : captureRequest.getKeys()) {
-            if (availableRequestKeys.contains(key)) {
-                Object value = captureRequest.get(key);
-                parameters.add(new Pair<>(key, value));
-            }
-        }
-
-        return parameters;
-    }
-
     @Override
     public void setParameters(@NonNull CaptureRequest captureRequest) {
         synchronized (mParametersLock) {
-
-            List<CaptureRequest.Key> supportedCaptureRequestKeys =
+            List<CaptureRequest.Key> availableKeys =
                     mAdvancedExtender.getAvailableCaptureRequestKeys(mCameraId);
-            List<CaptureRequest.Key<?>> requestedCaptureRequestKeys =
-                    captureRequest.getKeys();
-            for (CaptureRequest.Key<?> key : requestedCaptureRequestKeys) {
-                if (supportedCaptureRequestKeys.contains(key)) {
-                    Object value = captureRequest.get(key);
-                    mParametersMap.put(key, value);
+            for (CaptureRequest.Key<?> key : captureRequest.getKeys()) {
+                if ((availableKeys != null && availableKeys.contains(key))
+                        || isStandardJpegKey(key)) {
+                    mParametersMap.put(key, captureRequest.get(key));
                 }
+            }
+        }
+    }
+
+    private boolean isStandardJpegKey(CaptureRequest.Key<?> key) {
+        return key.equals(CaptureRequest.JPEG_QUALITY) ||
+               key.equals(CaptureRequest.JPEG_ORIENTATION) ||
+               key.equals(CaptureRequest.JPEG_THUMBNAIL_QUALITY) ||
+               key.equals(CaptureRequest.JPEG_THUMBNAIL_SIZE);
+    }
+
+    private void copyStandardJpegResultKeys(TotalCaptureResult result,
+            Map<CaptureResult.Key, Object> captureResults) {
+        CaptureResult.Key<?>[] jpegKeys = new CaptureResult.Key<?>[] {
+            CaptureResult.JPEG_QUALITY,
+            CaptureResult.JPEG_ORIENTATION,
+            CaptureResult.JPEG_THUMBNAIL_QUALITY,
+            CaptureResult.JPEG_THUMBNAIL_SIZE
+        };
+        for (CaptureResult.Key<?> key : jpegKeys) {
+            Object value = result.get(key);
+            if (value != null) {
+                captureResults.put(key, value);
             }
         }
     }
@@ -550,14 +668,19 @@ public class EyesFreeVidSessionProcessor extends SessionProcessor {
 
         private final Object mLock = new Object();
         private AtomicBoolean mProcessing = new AtomicBoolean(false);
-
-        // Handler for background processing
         private Handler backgroundHandler;
+        private HandlerThread handlerThread;
 
         public ImageListener() {
-            HandlerThread handlerThread = new HandlerThread("ImageProcessingThread");
+            handlerThread = new HandlerThread("ImageProcessingThread");
             handlerThread.start();
             backgroundHandler = new Handler(handlerThread.getLooper());
+        }
+
+        void close() {
+            if (handlerThread != null) {
+                handlerThread.quitSafely();
+            }
         }
 
         @Override
@@ -576,11 +699,9 @@ public class EyesFreeVidSessionProcessor extends SessionProcessor {
             }
             mProcessing.set(true);
 
-            processImage(image);
-        }
-
-        private void processImage(Image image) {
-            backgroundHandler.post(() -> processAndQueueImage(image));
+            backgroundHandler.post(() -> {
+                processAndQueueImage(image);
+            });
         }
 
         private void processAndQueueImage(Image image) {
@@ -588,7 +709,9 @@ public class EyesFreeVidSessionProcessor extends SessionProcessor {
                 if (image != null) {
                     // Process the image here if needed
                     synchronized (mLockPreviewSurfaceImageWriter) {
-                        mPreviewSurfaceImageWriter.queueInputImage(image);
+                        if (mPreviewSurfaceImageWriter != null) {
+                            mPreviewSurfaceImageWriter.queueInputImage(image);
+                        }
                     }
                 }
             } catch (Exception e) {

@@ -20,11 +20,12 @@ java_library {
     name: "androidx.camera.extensions.impl.advanced",
     installable: true,
     static_libs: [
-        "androidx.annotation_annotation"
+        "androidx.annotation_annotation",
     ],
     exclude_kotlinc_generated_files: true,
     srcs: ["src/**/*.java"],
-    sdk_version: "current",
+    sdk_version: "system_current",
+    platform_apis: true,
     vendor: true,
     jarjar_rules: "jarjar-rules.txt",
 }

@@ -16,9 +16,12 @@
 package androidx.camera.extensions.impl.advanced;
 
 import android.annotation.SuppressLint;
+import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraExtensionCharacteristics;
 
 import androidx.camera.extensions.impl.ExtensionVersionImpl;
+
+import java.util.Map;
 
 /**
  * A factory class for creating {@link AdvancedExtenderImpl} instances.
@@ -98,7 +101,20 @@ public class AdvancedExtenderCreator {
             case CameraExtensionCharacteristics.EXTENSION_BOKEH -> new BokehAdvancedExtenderImpl();
             case CameraExtensionCharacteristics.EXTENSION_HDR -> new HdrAdvancedExtenderImpl();
             case CameraExtensionCharacteristics.EXTENSION_NIGHT -> new NightAdvancedExtenderImpl();
-            default -> null;
+            default -> new UnsupportedAdvancedExtenderImpl();
         };
+    }
+
+    private static class UnsupportedAdvancedExtenderImpl extends BaseAdvancedExtenderImpl {
+        @Override
+        public boolean isExtensionAvailable(String cameraId,
+                Map<String, CameraCharacteristics> characteristicsMap) {
+            return false;
+        }
+
+        @Override
+        public SessionProcessorImpl createSessionProcessor() {
+            return null;
+        }
     }
 }
