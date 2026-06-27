@@ -10,7 +10,7 @@
         android:forceQueryable="true"
         android:directBootAware="true">
 
-        <service android:name=".EyesFreeVidService"
+        <service android:name=".SelfieSegService"
             android:visibleToInstantApps="true"
             android:exported="true">
         </service>
