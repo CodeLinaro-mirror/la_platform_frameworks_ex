@@ -395,10 +395,6 @@ public class SelfieSegSessionProcessor extends SessionProcessor {
         float centerX = width / 2.0f + 100.0f * (float) Math.cos(angle);
         float centerY = height / 2.0f + 80.0f * (float) Math.sin(angle);
 
-        // TODO: b/517988641 - add detailed segmentation path documentation. We should mention
-        // that the path we are receiving is defined within the boundaries of the preview output
-        // and specifically how the coordinates are defined where is the origin (0,0) the maximum
-        // dimensions and so on.
         List<Float> pathList = new ArrayList<>();
 
         // 1. MOVE_TO center top
