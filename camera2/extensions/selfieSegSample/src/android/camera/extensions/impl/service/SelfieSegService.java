@@ -478,8 +478,9 @@ public class SelfieSegService extends CameraExtensionService {
 
         @Override
         public boolean isExtensionAvailable(String cameraId, CharacteristicsMap charsMap) {
-            return charsMap.get(cameraId).get(
-                    CameraCharacteristics.LENS_FACING) == CameraMetadata.LENS_FACING_FRONT;
+            Integer lensFacing = charsMap.get(cameraId).get(CameraCharacteristics.LENS_FACING);
+            return lensFacing != null && (lensFacing == CameraMetadata.LENS_FACING_FRONT
+                    || lensFacing == CameraMetadata.LENS_FACING_BACK);
         }
 
         @Override
