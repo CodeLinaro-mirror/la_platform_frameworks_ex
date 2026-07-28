@@ -92,7 +92,7 @@ public class SelfieSegService extends CameraExtensionService {
         switch (extensionType) {
             case CameraExtensionCharacteristics.EXTENSION_FACE_RETOUCH:
                 return new AdvancedExtenderFaceRetouchImpl(mCameraManager);
-            case CameraExtensionCharacteristics.EXTENSION_SELFIE_SEGMENTATION:
+            case CameraExtensionCharacteristics.EXTENSION_SUBJECT_SEGMENTATION:
                 return new AdvancedExtenderSelfieSegImpl(mCameraManager);
             default:
                 return new AdvancedExtenderImpl(mCameraManager);
@@ -491,7 +491,7 @@ public class SelfieSegService extends CameraExtensionService {
         @Override
         public SessionProcessor getSessionProcessor() {
             return new SelfieSegSessionProcessor(this,
-                    CameraExtensionCharacteristics.EXTENSION_SELFIE_SEGMENTATION);
+                    CameraExtensionCharacteristics.EXTENSION_SUBJECT_SEGMENTATION);
         }
 
         @Override
@@ -503,7 +503,7 @@ public class SelfieSegService extends CameraExtensionService {
         public List<CaptureResult.Key> getAvailableCaptureResultKeys(String cameraId) {
             final CaptureResult.Key [] CAPTURE_RESULT_SET = {
                 CaptureResult.SENSOR_TIMESTAMP,
-                CaptureResult.EXTENSION_SELFIE_SEGMENTATION_PATH_DATA
+                CaptureResult.EXTENSION_SUBJECT_SEGMENTATION_PATH_DATA
             };
             return Arrays.asList(CAPTURE_RESULT_SET);
         }

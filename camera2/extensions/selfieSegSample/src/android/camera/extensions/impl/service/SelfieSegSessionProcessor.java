@@ -64,8 +64,8 @@ import com.android.internal.camera.flags.Flags;
 import android.camera.extensions.impl.service.SelfieSegService.AdvancedExtenderImplBase;
 
 /**
- * SessionProcessor for the SelfieSeg (EXTENSION_SELFIE_SEGMENTATION) reference implementation.
- * Handles both EXTENSION_FACE_RETOUCH (public test anchor) and EXTENSION_SELFIE_SEGMENTATION
+ * SessionProcessor for the SelfieSeg (EXTENSION_SUBJECT_SEGMENTATION) reference implementation.
+ * Handles both EXTENSION_FACE_RETOUCH (public test anchor) and EXTENSION_SUBJECT_SEGMENTATION
  * with conditional mock path data injection.
  */
 public class SelfieSegSessionProcessor extends SessionProcessor {
@@ -362,7 +362,7 @@ public class SelfieSegSessionProcessor extends SessionProcessor {
             // Always preserve standard JPEG metadata for the framework's JPEG compiler
             copyStandardJpegResultKeys(result, captureResults);
 
-            // Hook for custom/conditional key injection (e.g. Selfie Path data)
+            // Hook for custom/conditional key injection (e.g. Subject Path data)
             customizeCaptureResults(captureResults, shutterTimestamp);
 
             captureCallback.onCaptureCompleted(shutterTimestamp, seqId, captureResults);
@@ -371,10 +371,11 @@ public class SelfieSegSessionProcessor extends SessionProcessor {
 
     private void customizeCaptureResults(
             @NonNull Map<CaptureResult.Key, Object> captureResults, long shutterTimestamp) {
-        // Inject the mock selfie segmentation path data only for the Selfie extension!
-        if (mExtensionType == CameraExtensionCharacteristics.EXTENSION_SELFIE_SEGMENTATION) {
+        // Inject the mock subject segmentation path data only for the relevant extension!
+        if (mExtensionType == CameraExtensionCharacteristics.EXTENSION_SUBJECT_SEGMENTATION) {
             float[] mockPathData = generateMockPathData(shutterTimestamp);
-            captureResults.put(CaptureResult.EXTENSION_SELFIE_SEGMENTATION_PATH_DATA, mockPathData);
+            captureResults.put(
+                    CaptureResult.EXTENSION_SUBJECT_SEGMENTATION_PATH_DATA, mockPathData);
         }
     }
 
