@@ -362,6 +362,11 @@ public class SelfieSegService extends CameraExtensionService {
         }
 
         @Override
+        public boolean isStillCaptureAvailable() {
+            return true;
+        }
+
+        @Override
         protected void customizeCharacteristics(
                 List<Pair<CameraCharacteristics.Key, Object>> list) {
             long[] dynamicRangeProfileArray = new long[]{
@@ -454,6 +459,11 @@ public class SelfieSegService extends CameraExtensionService {
             return false;
         }
 
+        @Override
+        public boolean isStillCaptureAvailable() {
+            return true;
+        }
+
         @FlaggedApi(Flags.FLAG_EFV_CAPTURE_LATENCY)
         @NonNull
         @Override
@@ -527,6 +537,11 @@ public class SelfieSegService extends CameraExtensionService {
                     ImageFormat.YUV_420_888,
                     ImageFormat.JPEG,
                     ImageFormat.PRIVATE));
+        }
+
+        @Override
+        public boolean isStillCaptureAvailable() {
+            return false;
         }
     }
 }
