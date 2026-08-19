@@ -185,10 +185,8 @@ public class SelfieSegSessionProcessor extends SessionProcessor {
             ExtensionOutputConfiguration previewConfig = new ExtensionOutputConfiguration(
                     previewList, PREVIEW_OUTPUT_ID, null, -1);
 
-            if (Flags.multiResolutionConcurrentReaders()) {
-                previewConfig.setMultiResolutionImageReader(null);
-                assertNull(previewConfig.getMultiResolutionImageReader());
-            }
+            previewConfig.setMultiResolutionImageReader(null);
+            assertNull(previewConfig.getMultiResolutionImageReader());
             outputs.add(previewConfig);
         }
 
